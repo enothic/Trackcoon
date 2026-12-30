@@ -23,8 +23,9 @@ public struct MIDIWriter: Sendable {
     public func encode(_ file: MIDIFile) throws -> Data {
         let h = file.header
         guard h.format != .asynchronousTracks, !file.tracks.isEmpty,
-              Int(h.trackCount) == file.tracks.count,
-              h.format != .singleTrack || h.trackCount == 1 else { throw Failure.invalidHeader }
+            Int(h.trackCount) == file.tracks.count,
+            h.format != .singleTrack || h.trackCount == 1
+        else { throw Failure.invalidHeader }
         let division: UInt16
         switch h.timeDivision {
         case .ppq(let ppq):
@@ -34,6 +35,7 @@ public struct MIDIWriter: Sendable {
             guard ticks > 0 else { throw Failure.invalidDivision }
             division = UInt16(UInt8(bitPattern: rate.rawValue)) << 8 | UInt16(ticks)
         }
+
         var output = Data("MThd".utf8)
         output.appendBigEndian(UInt32(6))
         output.appendBigEndian(h.format.rawValue)
@@ -68,7 +70,8 @@ public struct MIDIWriter: Sendable {
         case let .channel(status, bytes):
             let count = (0xC0...0xDF).contains(status) ? 1 : 2
             guard (0x80...0xEF).contains(status), bytes.count == count,
-                  bytes.allSatisfy({ $0 < 128 }) else { throw invalid }
+                bytes.allSatisfy({ $0 < 128 })
+            else { throw invalid }
             data.append(status)
             data.append(bytes)
         case let .systemExclusive(status, bytes):
@@ -86,15 +89,17 @@ public struct MIDIWriter: Sendable {
                 try data.appendPayload(bytes)
             case .tempo(let us):
                 guard us > 0 && us <= 0xFFFFFF else { throw invalid }
-                data.append(contentsOf: [0x51, 3, UInt8(us >> 16), UInt8(truncatingIfNeeded: us >> 8),
-                                         UInt8(truncatingIfNeeded: us)])
+                data.append(contentsOf: [
+                    0x51, 3, UInt8(us >> 16), UInt8(truncatingIfNeeded: us >> 8),
+                    UInt8(truncatingIfNeeded: us),
+                ])
             case let .timeSignature(n, power, clocks, scale):
                 guard n > 0, power < 16, scale > 0 else { throw invalid }
                 data.append(contentsOf: [0x58, 4, n, power, clocks, scale])
             case .endOfTrack:
                 data.append(contentsOf: [0x2F, 0])
             case let .other(type, bytes):
-                guard type < 128, ![0x03,0x06,0x2F,0x51,0x58].contains(type) else { throw invalid }
+                guard type < 128, ![0x03, 0x06, 0x2F, 0x51, 0x58].contains(type) else { throw invalid }
                 data.append(type)
                 try data.appendPayload(bytes)
             }

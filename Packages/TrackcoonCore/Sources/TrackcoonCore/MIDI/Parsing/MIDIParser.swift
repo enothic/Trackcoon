@@ -50,6 +50,7 @@ public struct MIDIParser: Sendable {
     }
 
     // Match only the observed malformed delta and five identical markers at the chunk boundary.
+    // Recognize specific trailing bytes separately from normal event parsing.
     private func knownTail(_ reader: MIDIByteReader, events: [MIDIEvent]) throws -> Bool {
         guard reader.remaining == 38 else { return false }
         var copy = reader
@@ -59,12 +60,15 @@ public struct MIDIParser: Sendable {
         for _ in 0..<4 { suffix += [0] + marker }
         suffix += [0, 0xFF, 0x2F, 0]
         guard bytes[0] == 0x8F, bytes[1] == 0xFF, bytes[2] >= 128,
-              bytes[3] >= 128, bytes[4] == 0, bytes.dropFirst(5).elementsEqual(suffix) else { return false }
+            bytes[3] >= 128, bytes[4] == 0, bytes.dropFirst(5).elementsEqual(suffix)
+        else { return false }
         return events.contains { $0.kind == .meta(.marker(Data("End".utf8))) }
     }
 
-    private func track(_ input: inout MIDIByteReader, recover: Bool,
-                       recoveredOffset: inout Int?) throws -> MIDITrack {
+    private func track(
+        _ input: inout MIDIByteReader, recover: Bool,
+        recoveredOffset: inout Int?
+    ) throws -> MIDITrack {
         var tick: UInt64 = 0
         var running: UInt8?
         var events: [MIDIEvent] = []
@@ -121,8 +125,9 @@ public struct MIDIParser: Sendable {
             return .tempo(microsecondsPerQuarterNote: data.reduce(UInt32(0)) { ($0 << 8) | UInt32($1) })
         case 0x58:
             guard data.count == 4 else { throw MIDIError.invalidEvent(offset: start) }
-            return .timeSignature(numerator: data[0], denominatorExponent: data[1],
-                                  clocksPerClick: data[2], thirtySecondsPerQuarter: data[3])
+            return .timeSignature(
+                numerator: data[0], denominatorExponent: data[1],
+                clocksPerClick: data[2], thirtySecondsPerQuarter: data[3])
         default: return .other(type: type, data: data)
         }
     }

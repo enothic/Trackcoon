@@ -9,6 +9,7 @@ public struct MIDIDiagnostic: Sendable, Equatable {
         case defaultTempo, defaultMeter, multipleMarkers, boundaryMismatch
         case missingBoundary, invalidLength, emptyTimeline, manualTrim
     }
+
     public let severity: Severity
     public let code: Code
     public let message: String
@@ -29,8 +30,10 @@ public struct MIDIValidationReport: Sendable {
 public struct MIDIValidator: Sendable {
     public init() {}
 
-    public func validate(_ data: Data, filename: String,
-                         mode: MIDIAnalyzer.Mode = .automatic) -> MIDIValidationReport {
+    public func validate(
+        _ data: Data, filename: String,
+        mode: MIDIAnalyzer.Mode = .automatic
+    ) -> MIDIValidationReport {
         do {
             return validate(try MIDIParser().parse(data), filename: filename, mode: mode)
         } catch {
@@ -66,24 +69,34 @@ public struct MIDIValidator: Sendable {
                 message = "Invalid MIDI time division."
             default: message = "Could not read MIDI data."
             }
-            let issue = MIDIDiagnostic(severity: .error, code: code, message: message,
-                                       track: nil, tick: nil, byteOffset: offset)
+            let issue = MIDIDiagnostic(
+                severity: .error, code: code, message: message,
+                track: nil, tick: nil, byteOffset: offset)
             return MIDIValidationReport(diagnostics: [issue], analysis: nil)
         }
     }
 
-    public func validate(_ file: MIDIFile, filename: String,
-                         mode: MIDIAnalyzer.Mode = .automatic) -> MIDIValidationReport {
+    public func validate(
+        _ file: MIDIFile, filename: String,
+        mode: MIDIAnalyzer.Mode = .automatic
+    ) -> MIDIValidationReport {
         var issues: [MIDIDiagnostic] = []
-        func add(_ level: MIDIDiagnostic.Severity, _ code: MIDIDiagnostic.Code,
-                 _ text: String, _ track: Int? = nil, _ tick: UInt64? = nil) {
-            issues.append(.init(severity: level, code: code, message: text,
-                                track: track, tick: tick, byteOffset: nil))
+        func add(
+            _ level: MIDIDiagnostic.Severity, _ code: MIDIDiagnostic.Code,
+            _ text: String, _ track: Int? = nil, _ tick: UInt64? = nil
+        ) {
+            issues.append(
+                .init(
+                    severity: level, code: code, message: text,
+                    track: track, tick: tick, byteOffset: nil))
         }
         for track in file.recoveredTailOffsets.keys.sorted() {
-            issues.append(.init(severity: .warning, code: .recoveredTail,
-                                message: "Skipped an invalid five-byte delta and five repeated 03 markers. Original file unchanged.",
-                                track: track, tick: nil, byteOffset: file.recoveredTailOffsets[track]))
+            issues.append(
+                .init(
+                    severity: .warning, code: .recoveredTail,
+                    message:
+                        "Skipped an invalid five-byte delta and five repeated 03 markers. Original file unchanged.",
+                    track: track, tick: nil, byteOffset: file.recoveredTailOffsets[track]))
         }
         let count = file.tracks.count
         if count == 0 || count != Int(file.header.trackCount) || (file.header.format == .singleTrack && count != 1) {
@@ -97,6 +110,7 @@ public struct MIDIValidator: Sendable {
             if ppq == 0 || ppq > 32767 { add(.error, .invalidResolution, "PPQ must be between 1 and 32767.") }
         case .smpte: add(.error, .unsupportedTiming, "SMPTE timing cannot be merged yet. Export with PPQ timing.")
         }
+
         var tempos: [UInt64: UInt32] = [:]
         var meters: [UInt64: UInt16] = [:]
         var ends = Set<UInt64>()
@@ -128,17 +142,24 @@ public struct MIDIValidator: Sendable {
                     if us == 0 || us > 0xFFFFFF {
                         add(.error, .invalidTempo, "Invalid tempo. Correct the tempo map before merging.", number, tick)
                     } else if let old = tempos.updateValue(us, forKey: tick), old != us {
-                        add(.warning, .conflictingTempo, "Different tempos at the same tick. The last event wins.", number, tick)
+                        add(
+                            .warning, .conflictingTempo, "Different tempos at the same tick. The last event wins.",
+                            number, tick)
                     }
                 case let .timeSignature(n, power, _, bb):
                     let value = UInt16(n) << 8 | UInt16(power)
                     if n == 0 || power >= 16 || bb != 8 {
-                        add(.error, .invalidMeter, "Invalid or unsupported meter. Check the signature and 32nd-note scaling.", number, tick)
+                        add(
+                            .error, .invalidMeter,
+                            "Invalid or unsupported meter. Check the signature and 32nd-note scaling.", number, tick)
                     } else if let old = meters.updateValue(value, forKey: tick), old != value {
-                        add(.warning, .conflictingMeter, "Different meters at the same tick. The last event wins.", number, tick)
+                        add(
+                            .warning, .conflictingMeter, "Different meters at the same tick. The last event wins.",
+                            number, tick)
                     }
                 case let .marker(data):
-                    let name = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines.union(.controlCharacters))
+                    let name = String(decoding: data, as: UTF8.self).trimmingCharacters(
+                        in: .whitespacesAndNewlines.union(.controlCharacters))
                     if name.lowercased() == "end" { ends.insert(tick) }
                 default: break
                 }
@@ -149,17 +170,25 @@ public struct MIDIValidator: Sendable {
             add(.info, .defaultTempo, "No initial tempo. Using 120 BPM.", nil, 0)
         }
         if meters[0] == nil { add(.info, .defaultMeter, "No initial meter. Using 4/4.", nil, 0) }
-        if ends.count > 1 { add(.warning, .multipleMarkers, "Multiple End positions. Marker mode selects the last one.") }
+        if ends.count > 1 {
+            add(.warning, .multipleMarkers, "Multiple End positions. Marker mode selects the last one.")
+        }
         if let end = ends.max(), let eot = lastEOT, end != eot {
-            let reason = lastContent > end ? "Events follow End. Check before trimming." : "No later content. Consider using End."
-            add(.warning, .boundaryMismatch, "End at tick \(end) differs from End of Track at \(eot). " + reason, nil, end)
+            let reason =
+                lastContent > end
+                ? "Events follow End. Check before trimming." : "No later content. Consider using End."
+            add(
+                .warning, .boundaryMismatch, "End at tick \(end) differs from End of Track at \(eot). " + reason, nil,
+                end)
         }
         guard !issues.contains(where: { $0.severity == .error }) else {
             return MIDIValidationReport(diagnostics: issues, analysis: nil)
         }
         do {
             let analysis = try MIDIAnalyzer().analyze(file, filename: filename, mode: mode)
-            if analysis.endTick == 0 { add(.error, .emptyTimeline, "Zero duration. Specify a positive length in bars.") }
+            if analysis.endTick == 0 {
+                add(.error, .emptyTimeline, "Zero duration. Specify a positive length in bars.")
+            }
             if analysis.endTick < lastContent {
                 add(.warning, .manualTrim, "The selected boundary excludes later events.", nil, analysis.endTick)
             }

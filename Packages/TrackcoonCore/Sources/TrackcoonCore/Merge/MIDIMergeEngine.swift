@@ -5,8 +5,10 @@ public struct MIDIMergeEngine: Sendable {
     public enum Failure: Error { case emptySession }
     public init() {}
 
-    public func merge(_ session: TimelineEngine.Session,
-                      settings: MarkerEngine.Settings = .init()) throws -> MIDIFile {
+    public func merge(
+        _ session: TimelineEngine.Session,
+        settings: MarkerEngine.Settings = .init()
+    ) throws -> MIDIFile {
         guard !session.positions.isEmpty else { throw Failure.emptySession }
         var tempos: [UInt64: UInt32] = [:]
         var meters: [UInt64: MIDIAnalysis.Meter] = [:]
@@ -15,6 +17,7 @@ public struct MIDIMergeEngine: Sendable {
             // Validated BPM values originate from integral MIDI microseconds.
             tempos[tick] = UInt32((60_000_000 / bpm).rounded())
         }
+
         func insert(_ pause: TimelineEngine.Pause, at tick: UInt64) {
             guard pause.ticks > 0 else { return }
             setTempo(pause.bpm, at: tick)
@@ -54,13 +57,14 @@ public struct MIDIMergeEngine: Sendable {
         let preview = try MarkerEngine().build(session, settings: settings)
         let markers = preview.map { MIDIEvent(tick: $0.tick, kind: .meta(.marker(Data($0.text.utf8)))) }
         let end = MIDIEvent(tick: session.totalTicks, kind: .meta(.endOfTrack))
-        // Stable ordering keeps END before the next ST at a shared tick.
+        // Stable ordering keeps END before the next START at a shared tick.
         conductor.append(contentsOf: markers)
         conductor.sort { $0.tick < $1.tick }
         conductor.append(end)
         let name = MIDIEvent(tick: 0, kind: .meta(.trackName(Data("Trackcoon".utf8))))
-        let header = MIDIHeader(format: .synchronousTracks, trackCount: 2,
-                                timeDivision: .ppq(ticksPerQuarterNote: session.ppq))
+        let header = MIDIHeader(
+            format: .synchronousTracks, trackCount: 2,
+            timeDivision: .ppq(ticksPerQuarterNote: session.ppq))
         return MIDIFile(header: header, tracks: [MIDITrack(events: conductor), MIDITrack(events: [name, end])])
     }
 }

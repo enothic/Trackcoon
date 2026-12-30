@@ -6,6 +6,7 @@ final class AudioCoreTests: XCTestCase {
         func le(_ n: Int, _ size: Int = 4) -> Data {
             Data((0..<size).map { UInt8(truncatingIfNeeded: n >> ($0 * 8)) })
         }
+
         func chunk(_ name: String, _ bytes: Data) -> Data {
             Data(name.utf8) + le(bytes.count) + bytes + Data(repeating: 0, count: bytes.count % 2)
         }
@@ -74,7 +75,7 @@ final class AudioCoreTests: XCTestCase {
     func testShapedNoiseAndStereoTail() throws {
         var samples = [Int]()
         var seed: UInt64 = 123
-        var history = [0,0,0,0]
+        var history = [0, 0, 0, 0]
         for i in 0..<32768 {
             seed = seed &* 6364136223846793005 &+ 1
             let x = Int(seed >> 62) - 2
@@ -91,7 +92,9 @@ final class AudioCoreTests: XCTestCase {
     func testMonoExportAndCollision() throws {
         let source = try wave([-8388608, 8388606, 100, -40, 0, 0])
         let reader = try WAVReader(url: source)
-        let cases: [(WAVReader.MonoChannel, [Int])] = [(.left, [-8388608,100,0]), (.right,[8388606,-40,0]), (.average,[-1,30,0])]
+        let cases: [(WAVReader.MonoChannel, [Int])] = [
+            (.left, [-8388608, 100, 0]), (.right, [8388606, -40, 0]), (.average, [-1, 30, 0]),
+        ]
         for (channel, expected) in cases {
             let dest = source.appendingPathExtension(UUID().uuidString)
             defer { try? FileManager.default.removeItem(at: dest) }
@@ -106,7 +109,8 @@ final class AudioCoreTests: XCTestCase {
     }
 
     func testAudioMappingAndAmbiguity() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathComponent("06MS")
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            .appendingPathComponent("06MS")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder.deletingLastPathComponent()) }
         let source = try wave([1, 2])
@@ -129,7 +133,9 @@ final class AudioCoreTests: XCTestCase {
         let file = MIDIFile(header: header, tracks: [.init(events: events)])
         var song = try TimelineEngine.Song(file, filename: "One.mid", gap: .init(bars: 2))
         let next = try TimelineEngine.Song(file, filename: "Two.mid")
-        func position() throws -> UInt64 { try TimelineEngine().build([song, next], initialOffset: 1).positions[1].startBar }
+        func position() throws -> UInt64 {
+            try TimelineEngine().build([song, next], initialOffset: 1).positions[1].startBar
+        }
         for frames in [96000, 96001] {
             let url = try wave(Array(repeating: 0, count: frames), channels: 1, bits: 16)
             let clip = AudioMap.Clip(url: url, metadata: try WAVReader(url: url).metadata, target: nil, lane: "Kick")
@@ -171,4 +177,3 @@ final class AudioCoreTests: XCTestCase {
         await task.value
     }
 }
-

@@ -8,6 +8,8 @@ private func clock(_ seconds: Double) -> String {
     return String(format: "%02d:%02d:%02d", t / 3600, t / 60 % 60, t % 60)
 }
 
+// MARK: - MIDI setlist rows
+
 private struct Entry: Identifiable {
     var id = UUID()
     let file: MIDIFile
@@ -37,7 +39,10 @@ private struct EditCell: View {
             .onAppear { draft = value }
             .onChange(of: value) { _, v in draft = v }
             .onSubmit { editing = false }
-            .onExitCommand { draft = value; editing = false }
+            .onExitCommand {
+                draft = value
+                editing = false
+            }
             .onChange(of: editing) { _, active in
                 if !active && draft != value {
                     let input = draft
@@ -47,6 +52,8 @@ private struct EditCell: View {
             }
     }
 }
+
+// MARK: - Table drag and drop
 
 // Each drag gets a fresh overlay above the table’s scrolling content.
 private final class ReorderGuide: NSView {
@@ -73,7 +80,7 @@ private final class ReorderGuide: NSView {
         paragraph.lineBreakMode = .byTruncatingTail
         let attrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .semibold),
-            .foregroundColor: NSColor.labelColor, .paragraphStyle: paragraph
+            .foregroundColor: NSColor.labelColor, .paragraphStyle: paragraph,
         ]
         let text = (positions + "     " + name) as NSString
         let width = min(max(0, bounds.width - 24), 390, ceil(text.size(withAttributes: attrs).width) + 24)
@@ -121,6 +128,7 @@ private struct ReorderGrip: NSViewRepresentable {
             guide.layer?.zPosition = 1
             activeGuide = guide
         }
+
         private func target(_ list: NSTableView, _ event: NSEvent) -> (slot: Int, position: Int)? {
             let p = list.convert(event.locationInWindow, from: nil)
             guard list.visibleRect.contains(p), (0..<list.numberOfRows).contains(source) else { return nil }
@@ -130,7 +138,8 @@ private struct ReorderGrip: NSViewRepresentable {
         }
         override func mouseDragged(with event: NSEvent) {
             guard let list = table, let guide = activeGuide,
-                  let host = list.enclosingScrollView, list.numberOfColumns > 0 else { return }
+                let host = list.enclosingScrollView, list.numberOfColumns > 0
+            else { return }
             _ = list.autoscroll(with: event)
             guard let drop = target(list, event) else {
                 guide.removeFromSuperview()
@@ -162,18 +171,91 @@ private struct ReorderGrip: NSViewRepresentable {
             NSCursor.arrow.set()
             activeGuide?.removeFromSuperview()
             activeGuide = nil
-            defer { table = nil; commit = nil; source = -1 }
+            defer {
+                table = nil
+                commit = nil
+                source = -1
+            }
             guard let list = table, let drop = target(list, event) else { return }
-            if drop.position != source { commit?(drop.position) }
-            else { list.selectRowIndexes(IndexSet(integer: source), byExtendingSelection: false) }
+            if drop.position != source {
+                commit?(drop.position)
+            } else {
+                list.selectRowIndexes(IndexSet(integer: source), byExtendingSelection: false)
+            }
         }
     }
 }
 
+// MARK: - Shared file and inspector controls
+
+extension View {
+    func confirmClearList(_ presented: Binding<Bool>, message: String, action: @escaping () -> Void) -> some View {
+        alert("Clear entire list?", isPresented: presented) {
+            Button("Cancel", role: .cancel) {}
+            Button("Clear All", role: .destructive, action: action)
+        } message: {
+            Text("\(message) Source files stay on disk.")
+        }
+    }
+}
+
+struct FileTools: CustomizableToolbarContent {
+    var midi = false
+    var busy = false
+    let hasSelection: Bool
+    let hasFiles: Bool
+    let add: () -> Void
+    let remove: () -> Void
+    let clear: () -> Void
+
+    var body: some CustomizableToolbarContent {
+        ToolbarItem(id: "add", placement: .principal) {
+            Button(midi ? "Add MIDI…" : "Add Audio…", systemImage: "plus", action: add)
+                .help(midi ? "Add MIDI files" : "Add audio files or folders")
+                .keyboardShortcut("o").disabled(busy)
+        }
+        ToolbarItem(id: "remove", placement: .principal) {
+            Button("Remove", systemImage: "minus", action: remove)
+                .help("Remove selection from list").disabled(busy || !hasSelection)
+        }
+        ToolbarItem(id: "clear", placement: .principal) {
+            Button("Clear All", systemImage: "trash", action: clear)
+                .help("Clear list").disabled(busy || !hasFiles)
+        }
+    }
+}
+
+struct InspectorButton: CustomizableToolbarContent {
+    @Binding var presented: Bool
+    var body: some CustomizableToolbarContent {
+        ToolbarItem(id: "inspector", placement: .primaryAction) {
+            Button("Toggle Inspector", systemImage: "sidebar.right") { presented.toggle() }
+                .help("Toggle inspector").keyboardShortcut("i", modifiers: [.command, .option])
+        }
+    }
+}
+
+struct AudioPlaceholder: View {
+    let detail: String
+    let choose: () -> Void
+    var body: some View {
+        ContentUnavailableView {
+            Label("Drop audio files here", systemImage: "waveform")
+        } description: {
+            Text(detail)
+        } actions: {
+            Button("Choose Audio Files…", action: choose).controlSize(.large)
+        }.frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+// MARK: - Workspace navigation and MIDI Merge
+
 struct ContentView: View {
+    @State private var page = 0
     @State private var rows: [Entry] = []
     @State private var selection: UUID?
-    @State private var inspector = true
+    @AppStorage("midi.inspector") private var inspector = true
     @State private var tab = 0
     @State private var offset: UInt64 = 0
     @State private var session: TimelineEngine.Session?
@@ -191,22 +273,35 @@ struct ContentView: View {
     private var midiType: UTType { UTType(filenameExtension: "mid") ?? .data }
 
     var body: some View {
-        if #available(macOS 15, *) { tools.tabViewStyle(.sidebarAdaptable) }
-        else { tools }
+        Group {
+            if #available(macOS 15, *) {
+                tools.tabViewStyle(.sidebarAdaptable)
+                    .toolbar(removing: .sidebarToggle)
+            } else {
+                tools
+            }
+        }
+        .frame(minWidth: 1000, idealWidth: 1220, minHeight: 500, idealHeight: 650)
     }
 
+    // Keep the setlist here so Audio Merge can link clips by stable row ID after a reorder.
     private var tools: some View {
-        TabView {
-            midiPage.tabItem { Label("MIDI Merge", systemImage: "music.note.list") }
-            AudioWorkspace(midiTargets: rows.map { AudioMap.Target(id: $0.id, filename: $0.song.filename, name: $0.song.name) }, songs: rows.map(\.song), offset: offset) { clips in
+        TabView(selection: $page) {
+            midiPage.tabItem { Label("MIDI Merge", systemImage: "music.note.list") }.tag(0)
+            AudioWorkspace(
+                openMIDI: { page = 0 },
+                midiTargets: rows.map { AudioMap.Target(id: $0.id, filename: $0.song.filename, name: $0.song.name) },
+                songs: rows.map(\.song), offset: offset
+            ) { clips in
                 var updated = rows
                 for i in rows.indices {
                     updated[i].song.audio = clips.filter { $0.target == rows[i].id }
                 }
                 return rebuild(updated)
             }
-            .tabItem { Label("Audio Merge", systemImage: "waveform.path") }
-            StereoAnalyzerView().tabItem { Label("Stereo Analyzer", systemImage: "waveform") }
+            .tabItem { Label("Audio Merge", systemImage: "waveform.path") }.tag(1)
+            StereoAnalyzerView().tabItem { Label("Stereo Analyzer", systemImage: "waveform") }.tag(2)
+            AudioConverterView().tabItem { Label("Audio Converter", systemImage: "arrow.triangle.2.circlepath") }.tag(3)
         }
     }
 
@@ -216,51 +311,70 @@ struct ContentView: View {
             Divider()
             statusBar
         }
-        .frame(minWidth: 720, minHeight: 420)
         .inspector(isPresented: $inspector) {
             VStack(spacing: 0) {
-                Picker("Inspector", selection: $tab) {
-                    Text("Track").tag(0)
-                    Text("Markers").tag(1)
-                    Text("Diagnostics").tag(2)
-                }.labelsHidden().pickerStyle(.segmented).padding(12)
-                Divider()
-                if let row = selected {
-                    if tab == 0 { trackInfo(row).id(row.id) }
-                    else if tab == 1 { markerList(row).id(row.id) }
-                    else { diagnostics(row) }
+                if !showingSettings {
+                    Picker("Inspector", selection: $tab) {
+                        Text("Track").tag(0)
+                        Text("Markers").tag(1)
+                        Text("Diagnostics").tag(2)
+                    }.labelsHidden().pickerStyle(.segmented).padding(12)
+                    Divider()
+                }
+                if showingSettings {
+                    settingsView
+                } else if let row = selected {
+                    if tab == 0 {
+                        trackInfo(row).id(row.id)
+                    } else if tab == 1 {
+                        markerList(row).id(row.id)
+                    } else {
+                        diagnostics(row)
+                    }
                 } else {
-                    ContentUnavailableView("No Selection", systemImage: "sidebar.right", description: Text("Select a track to inspect it."))
+                    ContentUnavailableView(
+                        "No Selection",
+                        systemImage: "sidebar.right",
+                        description: Text("Select a track to inspect it.")
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }.inspectorColumnWidth(min: 285, ideal: 310, max: 430)
         }
-        .navigationTitle("Trackcoon")
+        .navigationTitle("MIDI Merge")
+        .toolbar(removing: .sidebarToggle)
         .toolbar { controls }
-        .alert("Clear all tracks?", isPresented: $clearing) {
-            Button("Cancel", role: .cancel) {}
-            Button("Clear All", role: .destructive) { selection = nil; rebuild([]) }
-        } message: { Text("This removes the setlist and its edits. Source files stay on disk.") }
-        .sheet(isPresented: $showingSettings) { settingsView }
+        .confirmClearList($clearing, message: "This removes the setlist and its edits.") {
+            selection = nil
+            rebuild([])
+        }
         .alert("Trackcoon", isPresented: Binding(get: { !message.isEmpty }, set: { if !$0 { message = "" } })) {
             Button("OK") { message = "" }
-        } message: { Text(message) }
+        } message: {
+            Text(message)
+        }
     }
 
-    @ToolbarContentBuilder private var controls: some ToolbarContent {
-        ToolbarItemGroup(placement: .primaryAction) {
-            Button("Add MIDI", systemImage: "plus", action: chooseFiles).keyboardShortcut("o").help("Add MIDI files")
-            Button("Remove", systemImage: "minus") { remove(selection) }.disabled(selected == nil).help("Remove selected track")
-            Button("Clear All", systemImage: "trash") { clearing = true }
-                .disabled(rows.isEmpty).help("Clear all tracks")
+    @ToolbarContentBuilder private var controls: some CustomizableToolbarContent {
+        FileTools(
+            midi: true, hasSelection: selected != nil, hasFiles: !rows.isEmpty,
+            add: chooseFiles, remove: { remove(selection) }, clear: { clearing = true })
+        ToolbarItem(id: "actions", placement: .principal) {
             Menu("Track Actions", systemImage: "ellipsis.circle") {
                 if let row = selected { actions(row) }
                 Divider()
-                Button("Sort by Filename") { rebuild(rows.sorted { $0.filename.localizedStandardCompare($1.filename) == .orderedAscending }) }
+                Button("Sort by Filename") {
+                    rebuild(rows.sorted { $0.filename.localizedStandardCompare($1.filename) == .orderedAscending })
+                }
             }.disabled(rows.isEmpty)
-            Button("Session Settings", systemImage: "slider.horizontal.3") { showingSettings = true }.help("Initial offset, gap and marker settings")
-            Button("Toggle Inspector", systemImage: "sidebar.right") { inspector.toggle() }
-                .keyboardShortcut("i", modifiers: [.command,.option]).help("Toggle inspector")
         }
+        ToolbarItem(id: "session", placement: .primaryAction) {
+            Button("Session Settings", systemImage: "slider.horizontal.3") {
+                inspector = true
+                showingSettings = true
+            }.help("Initial offset, gap and marker settings")
+        }
+        InspectorButton(presented: $inspector)
     }
 
     private var table: some View {
@@ -270,32 +384,40 @@ struct ContentView: View {
                     Image(systemName: "line.3.horizontal").foregroundStyle(.secondary)
                     Text(String((rows.firstIndex { $0.id == row.id } ?? 0) + 1))
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
-                .overlay {
-                    ReorderGrip(name: row.song.name) { destination in
-                        if let i = rows.firstIndex(where: { $0.id == row.id }) { move(row.id, destination - i) }
-                    }
-                }.help("Drag to reorder")
+                    .overlay {
+                        ReorderGrip(name: row.song.name) { destination in
+                            if let i = rows.firstIndex(where: { $0.id == row.id }) { move(row.id, destination - i) }
+                        }
+                    }.help("Drag to reorder")
             }.width(48)
             TableColumn("Track Name") { row in
                 HStack {
                     EditCell(value: row.song.name) { edit(row.id, .name($0)) }
                     if !row.warnings.isEmpty {
-                        Button { selection = row.id; inspector = true; tab = 2 } label: {
+                        Button {
+                            selection = row.id
+                            inspector = true
+                            tab = 2
+                        } label: {
                             Image(systemName: "exclamationmark.triangle")
                         }.buttonStyle(.plain).help(row.warnings.map { $0.message }.joined(separator: "\n"))
                     }
                 }
             }.width(min: 145, ideal: 230)
             TableColumn("Start Bar") { Text(String($0.start)) }.width(78)
-            TableColumn("Bars") { row in EditCell(value: String(row.end - row.start)) { edit(row.id, .bars($0)) } }.width(60)
-            TableColumn("Gap") { row in EditCell(value: String(row.song.gap.bars)) { edit(row.id, .gap($0)) } }.width(54)
+            TableColumn("Bars") { row in EditCell(value: String(row.end - row.start)) { edit(row.id, .bars($0)) } }
+                .width(60)
+            TableColumn("Gap") { row in EditCell(value: String(row.song.gap.bars)) { edit(row.id, .gap($0)) } }.width(
+                54)
             TableColumn("Duration") { Text(clock(max($0.song.analysis.seconds, $0.song.audioDuration))) }.width(88)
             TableColumn("BPM") { Text($0.range) }.width(86)
         } rows: {
             ForEach(rows) { row in
                 TableRow(row).draggable(row.id.uuidString)
             }.dropDestination(for: String.self) { destination, tokens in
-                guard let token = tokens.first, let i = rows.firstIndex(where: { $0.id.uuidString == token }) else { return }
+                guard let token = tokens.first, let i = rows.firstIndex(where: { $0.id.uuidString == token }) else {
+                    return
+                }
                 let j = destination > i ? destination - 1 : destination
                 if i != j { move(rows[i].id, j - i) }
             }
@@ -308,15 +430,18 @@ struct ContentView: View {
         .overlay {
             if rows.isEmpty {
                 ContentUnavailableView {
-                    Label("Add MIDI Files", systemImage: "music.note.list")
+                    Label("Drop MIDI files here", systemImage: "music.note.list")
                 } description: {
-                    Text("Drop MIDI files here to build a concert session.")
+                    Text("MIDI Type 0 and Type 1 files")
                 } actions: {
                     Button("Choose MIDI Files…", action: chooseFiles).controlSize(.large)
                 }
             }
         }
-        .dropDestination(for: URL.self) { urls, _ in add(urls); return true }
+        .dropDestination(for: URL.self) { urls, _ in
+            add(urls)
+            return true
+        }
     }
 
     @ViewBuilder private func actions(_ row: Entry) -> some View {
@@ -335,12 +460,19 @@ struct ContentView: View {
 
     private var statusBar: some View {
         HStack(spacing: 14) {
-            if rows.contains(where: { !$0.song.audio.isEmpty }) { Text("\(rows.reduce(0) { $0 + $1.song.audio.count }) WAVs") }
+            if rows.contains(where: { !$0.song.audio.isEmpty }) {
+                Text("\(rows.reduce(0) { $0 + $1.song.audio.count }) audio files")
+            }
             Text("\(rows.count) tracks")
             Text("\(session?.totalBars ?? 0) bars")
             Label(clock(session?.totalSeconds ?? 0), systemImage: "clock")
             if warningCount > 0 {
-                Button { selection = rows.first { !$0.warnings.isEmpty }?.id; tab = 2; inspector = true } label: {
+                Button {
+                    selection = rows.first { !$0.warnings.isEmpty }?.id
+                    tab = 2
+                    showingSettings = false
+                    inspector = true
+                } label: {
                     Label("\(warningCount) warnings", systemImage: "exclamationmark.triangle")
                 }.buttonStyle(.plain)
             }
@@ -351,8 +483,10 @@ struct ContentView: View {
                 .buttonStyle(.borderedProminent).fixedSize()
                 .keyboardShortcut("e", modifiers: [.command, .shift])
                 .disabled(rows.isEmpty)
-        }.font(.callout).monospacedDigit().padding(10)
+        }.font(.callout).monospacedDigit().lineLimit(1).padding(10)
     }
+
+    // MARK: - MIDI inspector
 
     private func trackInfo(_ row: Entry) -> some View {
         let a = row.song.analysis
@@ -369,22 +503,28 @@ struct ContentView: View {
             Section("Timing") {
                 LabeledContent("Start Bar", value: String(row.start))
                 if !row.song.audio.isEmpty {
-                    LabeledContent("Linked WAVs", value: String(row.song.audio.count))
-                    LabeledContent("Longest WAV", value: String(format: "%.3f s", row.song.audioDuration))
+                    LabeledContent("Linked audio files", value: String(row.song.audio.count))
+                    LabeledContent("Longest audio file", value: String(format: "%.3f s", row.song.audioDuration))
                     if row.end - row.start > a.bars { Text("Extended to fit audio").foregroundStyle(Color.accentColor) }
                 }
                 LabeledContent("End Bar", value: String(row.end))
                 LabeledContent("Tempo", value: row.range + " BPM")
                 if let m = a.meters.first?.meter, let last = a.meters.last?.meter {
-                    LabeledContent("Meter", value: "\(m.numerator)/\(m.denominator) → \(last.numerator)/\(last.denominator)")
+                    LabeledContent(
+                        "Meter", value: "\(m.numerator)/\(m.denominator) → \(last.numerator)/\(last.denominator)")
                 }
                 Picker("Ending", selection: Binding(get: { row.ending }, set: { edit(row.id, .ending($0)) })) {
                     ForEach(["Automatic", "End Marker", "End of Track", "Manual"], id: \.self) { Text($0) }
                 }
-                Text("Automatic keeps the entire track, including trailing silence. Editing Bars sets Manual.").font(.caption).foregroundStyle(.secondary)
+                Text("Automatic keeps the entire track, including trailing silence. Editing Bars sets Manual.").font(
+                    .caption
+                ).foregroundStyle(.secondary)
             }
             Section("Gap After Track") {
-                Stepper("\(row.song.gap.bars) bars", value: Binding(get: { Int(row.song.gap.bars) }, set: { edit(row.id, .gap(String($0))) }), in: 0...99999)
+                Stepper(
+                    "\(row.song.gap.bars) bars",
+                    value: Binding(get: { Int(row.song.gap.bars) }, set: { edit(row.id, .gap(String($0))) }),
+                    in: 0...99999)
                 Picker("Tempo", selection: Binding(get: { tempoChoice(row) }, set: { edit(row.id, .tempo($0)) })) {
                     ForEach(["Previous", "Next", "Custom"], id: \.self) { Text($0) }
                 }
@@ -395,22 +535,34 @@ struct ContentView: View {
                     ForEach(["Previous", "Next", "Custom"], id: \.self) { Text($0) }
                 }
                 if case .custom(let n, let d) = row.song.gap.signature {
-                    LabeledContent("Signature") { EditCell(value: "\(n)/\(d)") { edit(row.id, .signature($0)) }.frame(width: 75) }
+                    LabeledContent("Signature") {
+                        EditCell(value: "\(n)/\(d)") { edit(row.id, .signature($0)) }.frame(width: 75)
+                    }
                 }
             }
         }.formStyle(.grouped)
     }
 
     private func tempoChoice(_ row: Entry) -> String {
-        switch row.song.gap.tempo { case .previous: return "Previous"; case .next: return "Next"; case .custom: return "Custom" }
+        switch row.song.gap.tempo {
+        case .previous: return "Previous"
+        case .next: return "Next"
+        case .custom: return "Custom"
+        }
     }
+
     private func meterChoice(_ row: Entry) -> String {
-        switch row.song.gap.signature { case .previous: return "Previous"; case .next: return "Next"; case .custom: return "Custom" }
+        switch row.song.gap.signature {
+        case .previous: return "Previous"
+        case .next: return "Next"
+        case .custom: return "Custom"
+        }
     }
 
     @ViewBuilder private func markerList(_ row: Entry) -> some View {
         if let session, let index = rows.firstIndex(where: { $0.id == row.id }),
-           let all = try? MarkerEngine().build(session, settings: markerSettings) {
+            let all = try? MarkerEngine().build(session, settings: markerSettings)
+        {
             let cues = all.filter { $0.songIndex == index + 1 }
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
@@ -426,7 +578,9 @@ struct ContentView: View {
                                 }.accessibilityLabel("Marker name")
                                 Text(String(cue.tick)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                             }
-                            Button { updateCue(row.id, cue.id, .remove) } label: {
+                            Button {
+                                updateCue(row.id, cue.id, .remove)
+                            } label: {
                                 Image(systemName: "minus.circle")
                             }.buttonStyle(.borderless).help("Remove from export")
                         }
@@ -449,19 +603,22 @@ struct ContentView: View {
     private func updateCue(_ id: UUID, _ key: MarkerEngine.ID?, _ change: MarkerEngine.Edit?) {
         guard let i = rows.firstIndex(where: { $0.id == id }) else { return }
         var next = rows
-        if let key { next[i].song.markerEdits[key] = change }
-        else { next[i].song.markerEdits.removeAll() }
+        if let key { next[i].song.markerEdits[key] = change } else { next[i].song.markerEdits.removeAll() }
         rebuild(next)
     }
 
     @ViewBuilder private func diagnostics(_ row: Entry) -> some View {
         let items = row.song.diagnostics
-        if items.isEmpty { ContentUnavailableView("No Issues", systemImage: "checkmark.circle") }
-        else {
+        if items.isEmpty {
+            ContentUnavailableView("No Issues", systemImage: "checkmark.circle")
+        } else {
             List(items.indices, id: \.self) { i in
                 let item = items[i]
                 VStack(alignment: .leading, spacing: 5) {
-                    Label(item.severity.rawValue.capitalized, systemImage: item.severity == .info ? "info.circle" : "exclamationmark.triangle").font(.headline)
+                    Label(
+                        item.severity.rawValue.capitalized,
+                        systemImage: item.severity == .info ? "info.circle" : "exclamationmark.triangle"
+                    ).font(.headline)
                     Text(item.message).fixedSize(horizontal: false, vertical: true)
                     if let byte = item.byteOffset { Text("Byte \(byte)").foregroundStyle(.secondary) }
                     if let tick = item.tick { Text("Tick \(tick)").foregroundStyle(.secondary) }
@@ -477,20 +634,27 @@ struct ContentView: View {
         VStack(alignment: .leading) {
             Text("Session Settings").font(.title2.bold()).padding(.horizontal)
             Form {
-                Stepper("Initial Offset: \(draftOffset) \(draftOffset == 1 ? "bar" : "bars")", value: $draftOffset, in: 0...99999)
-                Stepper("Gap Between Tracks: \(gapDraft) \(gapDraft == 1 ? "bar" : "bars")", value: $gapDraft, in: 0...99999)
-                    .help("Saved for future sessions. No default gap after the last track.")
+                Stepper(
+                    "Initial Offset: \(draftOffset) \(draftOffset == 1 ? "bar" : "bars")", value: $draftOffset,
+                    in: 0...99999)
+                Stepper(
+                    "Gap Between Tracks: \(gapDraft) \(gapDraft == 1 ? "bar" : "bars")", value: $gapDraft, in: 0...99999
+                )
+                .help("Saved for future sessions. No default gap after the last track.")
                 if rows.contains(where: { $0.customGap != nil }) {
                     Toggle("Replace individual gaps with the default", isOn: $resetIndividualGaps)
                 }
                 Section("Markers") {
                     Toggle("Add Start Marker", isOn: $draftSettings.addStartMarker)
-                    TextField("Start Pattern", text: $draftSettings.startPattern).disabled(!draftSettings.addStartMarker)
+                    TextField("Start Pattern", text: $draftSettings.startPattern).disabled(
+                        !draftSettings.addStartMarker)
                     Toggle("Add End Marker", isOn: $draftSettings.addEndMarker)
                     TextField("End Pattern", text: $draftSettings.endPattern).disabled(!draftSettings.addEndMarker)
-                    Text("{name}   {filename}   {index}   {index:02}").font(.caption.monospaced()).foregroundStyle(.secondary)
+                    Text("{name}   {filename}   {index}   {index:02}").font(.caption.monospaced()).foregroundStyle(
+                        .secondary)
                     Toggle("Preserve Original Markers", isOn: $draftSettings.preserveOriginalMarkers)
-                    Toggle("Remove Original Boundary Markers", isOn: $draftSettings.removeOriginalBoundaryMarkers).disabled(!draftSettings.preserveOriginalMarkers)
+                    Toggle("Remove Original Boundary Markers", isOn: $draftSettings.removeOriginalBoundaryMarkers)
+                        .disabled(!draftSettings.preserveOriginalMarkers)
                 }
             }.formStyle(.grouped)
             HStack {
@@ -505,13 +669,21 @@ struct ContentView: View {
                     if rebuild(next, applyingSettings: true) { showingSettings = false }
                 }.keyboardShortcut(.defaultAction)
             }.padding(.horizontal)
-        }.padding(.vertical).frame(width: 480, height: 560)
-        .onAppear { draftSettings = markerSettings; draftOffset = Int(offset); gapDraft = defaultGap; resetIndividualGaps = false; settingsError = "" }
+        }.padding(.vertical)
+            .onAppear {
+                draftSettings = markerSettings
+                draftOffset = Int(offset)
+                gapDraft = defaultGap
+                resetIndividualGaps = false
+                settingsError = ""
+            }
     }
 
     private enum Edit {
-        case name(String), bars(String), gap(String), ending(String), tempo(String), meter(String), bpm(String), signature(String)
+        case name(String), bars(String), gap(String), ending(String), tempo(String), meter(String), bpm(String),
+            signature(String)
     }
+
     private func edit(_ id: UUID, _ action: Edit) {
         guard let i = rows.firstIndex(where: { $0.id == id }) else { return }
         var items = rows
@@ -520,10 +692,16 @@ struct ContentView: View {
         switch action {
         case .name(let input):
             let name = input.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !name.isEmpty else { message = "Enter a track name."; return }
+            guard !name.isEmpty else {
+                message = "Enter a track name."
+                return
+            }
             row.song.name = name
         case .bars(let input):
-            guard let count = UInt64(input), (1...9999999).contains(count) else { message = "Enter a positive number of bars up to 9999999."; return }
+            guard let count = UInt64(input), (1...9999999).contains(count) else {
+                message = "Enter a positive number of bars up to 9999999."
+                return
+            }
             mode = .manual(bars: count)
             row.ending = "Manual"
         case .ending(let value):
@@ -535,17 +713,30 @@ struct ContentView: View {
             default: mode = .automatic
             }
         case .gap(let input):
-            guard let gap = UInt64(input), gap <= 99999 else { message = "Enter a gap from 0 to 99999 bars."; return }
+            guard let gap = UInt64(input), gap <= 99999 else {
+                message = "Enter a gap from 0 to 99999 bars."
+                return
+            }
             row.customGap = gap
-        case .tempo(let value): row.song.gap.tempo = value == "Next" ? .next : value == "Previous" ? .previous : .custom(bpm: 120)
-        case .meter(let value): row.song.gap.signature = value == "Next" ? .next : value == "Previous" ? .previous : .custom(numerator: 4, denominator: 4)
+        case .tempo(let value):
+            row.song.gap.tempo = value == "Next" ? .next : value == "Previous" ? .previous : .custom(bpm: 120)
+        case .meter(let value):
+            row.song.gap.signature =
+                value == "Next" ? .next : value == "Previous" ? .previous : .custom(numerator: 4, denominator: 4)
         case .bpm(let input):
-            guard let bpm = Double(input.replacingOccurrences(of: ",", with: ".")), (4...60000000).contains(bpm) else { message = "Enter a valid MIDI tempo."; return }
+            guard let bpm = Double(input.replacingOccurrences(of: ",", with: ".")), (4...60000000).contains(bpm) else {
+                message = "Enter a valid MIDI tempo."
+                return
+            }
             row.song.gap.tempo = .custom(bpm: bpm)
         case .signature(let input):
             let parts = input.components(separatedBy: "/")
             guard parts.count == 2, let n = Int(parts[0]), let d = Int(parts[1]), (1...255).contains(n),
-                  (1...32768).contains(d), d.nonzeroBitCount == 1 else { message = "Enter a meter such as 7/8."; return }
+                (1...32768).contains(d), d.nonzeroBitCount == 1
+            else {
+                message = "Enter a meter such as 7/8."
+                return
+            }
             row.song.gap.signature = .custom(numerator: n, denominator: d)
         }
         if let mode {
@@ -557,12 +748,16 @@ struct ContentView: View {
                 row.song.name = name
                 row.song.markerEdits = edits
                 row.song.audio = audio
-            } catch { message = "This ending is unavailable. Try Automatic or enter Bars manually."; return }
+            } catch {
+                message = "This ending is unavailable. Try Automatic or enter Bars manually."
+                return
+            }
         }
         items[i] = row
         if rebuild(items) { selection = id }
     }
 
+    /// Validate the timeline and marker templates before committing any edits to the visible setlist.
     @discardableResult private func rebuild(_ input: [Entry], applyingSettings: Bool = false) -> Bool {
         do {
             var entries = input
@@ -572,12 +767,12 @@ struct ContentView: View {
             for i in entries.indices {
                 entries[i].song.gap.bars = entries[i].customGap ?? (i == entries.count - 1 ? 0 : gap)
             }
-            let s = try TimelineEngine().build(entries.map { $0.song }, initialOffset: newOffset)
-            _ = try MarkerEngine().build(s, settings: settings)
+            let timeline = try TimelineEngine().build(entries.map { $0.song }, initialOffset: newOffset)
+            _ = try MarkerEngine().build(timeline, settings: settings)
             var next = entries
             for i in next.indices {
-                next[i].start = s.positions[i].startBar
-                next[i].end = s.positions[i].endBar
+                next[i].start = timeline.positions[i].startBar
+                next[i].end = timeline.positions[i].endBar
             }
             if applyingSettings {
                 offset = newOffset
@@ -585,12 +780,17 @@ struct ContentView: View {
                 storedGap = gapDraft
             }
             rows = next
-            session = s
+            session = timeline
             saved = ""
             return true
         } catch {
-            if applyingSettings { settingsError = "Check your patterns, offset and gap."; return false }
-            message = "Unable to build the session. Check PPQ, lengths and marker patterns.\n\(error)"; return false }
+            if applyingSettings {
+                settingsError = "Check your patterns, offset and gap."
+                return false
+            }
+            message = "Unable to build the session. Check PPQ, lengths and marker patterns.\n\(error)"
+            return false
+        }
     }
 
     private func move(_ id: UUID, _ delta: Int) {
@@ -599,12 +799,16 @@ struct ContentView: View {
         next.insert(next.remove(at: i), at: i + delta)
         if rebuild(next) { selection = id }
     }
+
     private func remove(_ id: UUID?) {
         guard let i = rows.firstIndex(where: { $0.id == id }) else { return }
         var next = rows
         next.remove(at: i)
         if rebuild(next) { selection = next.isEmpty ? nil : next[min(i, next.count - 1)].id }
     }
+
+    // MARK: - MIDI import and export
+
     private func chooseFiles() {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [midiType]
@@ -612,15 +816,21 @@ struct ContentView: View {
         panel.canChooseDirectories = false
         if panel.runModal() == .OK { add(panel.urls) }
     }
+
     private func add(_ urls: [URL]) {
         var added: [Entry] = []
         var errors: [String] = []
-        for url in urls.sorted(by: { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }) {
+        for url in urls.sorted(by: {
+            $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending
+        }) {
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
             let name = url.lastPathComponent
             do {
-                guard url.isFileURL, ["mid", "midi"].contains(url.pathExtension.lowercased()) else { errors.append(name + " — Choose a MIDI file."); continue }
+                guard url.isFileURL, ["mid", "midi"].contains(url.pathExtension.lowercased()) else {
+                    errors.append(name + " — Choose a MIDI file.")
+                    continue
+                }
                 let file = try MIDIParser().parse(Data(contentsOf: url))
                 let song = try TimelineEngine.Song(file, filename: name)
                 added.append(Entry(file: file, filename: name, song: song))
@@ -631,6 +841,7 @@ struct ContentView: View {
         if !added.isEmpty, rebuild(rows + added) { selection = added.first?.id }
         if !errors.isEmpty { message = errors.joined(separator: "\n") }
     }
+
     private func exportMIDI() {
         guard let session, !rows.isEmpty else { return }
         let panel = NSSavePanel()

@@ -7,8 +7,9 @@ final class MIDIAnalyzerTests: XCTestCase {
     }
 
     private func analyze(_ tracks: [[MIDIEvent]], _ mode: MIDIAnalyzer.Mode = .automatic) throws -> MIDIAnalysis {
-        let header = MIDIHeader(format: .synchronousTracks, trackCount: UInt16(tracks.count),
-                                timeDivision: .ppq(ticksPerQuarterNote: 480))
+        let header = MIDIHeader(
+            format: .synchronousTracks, trackCount: UInt16(tracks.count),
+            timeDivision: .ppq(ticksPerQuarterNote: 480))
         let file = MIDIFile(header: header, tracks: tracks.map { MIDITrack(events: $0) })
         return try MIDIAnalyzer().analyze(file, filename: "Set.01.mid", mode: mode)
     }
@@ -16,12 +17,17 @@ final class MIDIAnalyzerTests: XCTestCase {
     private var meter: MIDIEvent.Meta {
         .timeSignature(numerator: 7, denominatorExponent: 3, clocksPerClick: 24, thirtySecondsPerQuarter: 8)
     }
+
     private var end: MIDIEvent.Meta { .marker(Data(" End ".utf8)) }
 
     func testChangesAcrossTracks() throws {
-        let a = try analyze([[event(0, .trackName(Data("Intro".utf8))),
-                              event(1920, .tempo(microsecondsPerQuarterNote: 1000000)), event(3600, .endOfTrack)],
-                             [event(0, .trackName(Data("Click".utf8))), event(1920, meter), event(3600, .endOfTrack)]])
+        let a = try analyze([
+            [
+                event(0, .trackName(Data("Intro".utf8))),
+                event(1920, .tempo(microsecondsPerQuarterNote: 1000000)), event(3600, .endOfTrack),
+            ],
+            [event(0, .trackName(Data("Click".utf8))), event(1920, meter), event(3600, .endOfTrack)],
+        ])
         XCTAssertEqual(a.names, ["Intro", "Click"])
         XCTAssertEqual(a.name, "Intro")
         XCTAssertEqual(a.bars, 2)
@@ -46,7 +52,9 @@ final class MIDIAnalyzerTests: XCTestCase {
     }
 
     func testPreserveLaterEvents() throws {
-        let tracks = [[event(1920, end), event(2400, .tempo(microsecondsPerQuarterNote: 250000)), event(3840, .endOfTrack)]]
+        let tracks = [
+            [event(1920, end), event(2400, .tempo(microsecondsPerQuarterNote: 250000)), event(3840, .endOfTrack)]
+        ]
         XCTAssertEqual(try analyze(tracks).bars, 2)
         XCTAssertEqual(try analyze(tracks, .endMarker).maximumBPM, 120)
     }

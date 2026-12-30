@@ -5,6 +5,7 @@ public struct MIDIAnalysis: Sendable {
         public let numerator: Int
         public let denominator: Int
     }
+
     public enum Boundary: Equatable, Sendable { case marker, endOfTrack, lastEvent, manual }
     public let name: String
     public let names: [String]
@@ -38,7 +39,8 @@ public struct MIDIAnalyzer: Sendable {
         var tempo: [UInt64: UInt32] = [0: 500000]
         var meter: [UInt64: MIDIAnalysis.Meter] = [0: .init(numerator: 4, denominator: 4)]
         func text(_ data: Data) -> String {
-            String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines.union(.controlCharacters))
+            String(decoding: data, as: UTF8.self).trimmingCharacters(
+                in: .whitespacesAndNewlines.union(.controlCharacters))
         }
         if file.tracks.count != Int(file.header.trackCount) { warnings.append("Track count mismatch.") }
         for (index, track) in file.tracks.enumerated() {
@@ -76,8 +78,11 @@ public struct MIDIAnalyzer: Sendable {
             warnings.append("Skipped malformed trailing delta and five repeated 03 markers during import.")
         }
         if let marker, let eot, marker != eot {
-            warnings.append("End at tick \(marker) differs from End of Track at \(eot). " +
-                (laterContent ? "Events follow End. Check before trimming." : "No later content. End may be the intended boundary."))
+            warnings.append(
+                "End at tick \(marker) differs from End of Track at \(eot). "
+                    + (laterContent
+                        ? "Events follow End. Check before trimming."
+                        : "No later content. End may be the intended boundary."))
         }
         let changes = meter.keys.sorted()
         var grid: [(tick: UInt64, meter: MIDIAnalysis.Meter)] = []
@@ -89,6 +94,7 @@ public struct MIDIAnalyzer: Sendable {
             let unit = ppq * 4 * UInt64(m.numerator)
             return product.partialValue / unit + (product.partialValue % unit == 0 ? 0 : 1)
         }
+
         func manualTick(_ bars: UInt64) throws -> UInt64 {
             var left = bars
             for (i, point) in grid.enumerated() {
@@ -147,8 +153,9 @@ public struct MIDIAnalyzer: Sendable {
             tempos.append((tick, 60_000_000 / us))
         }
         let fallback = URL(fileURLWithPath: filename).deletingPathExtension().lastPathComponent
-        return MIDIAnalysis(name: names.first ?? fallback, names: names, markers: markers,
-                            tempos: tempos, meters: grid, endTick: end, boundary: source,
-                            seconds: seconds, bars: bars, warnings: warnings)
+        return MIDIAnalysis(
+            name: names.first ?? fallback, names: names, markers: markers,
+            tempos: tempos, meters: grid, endTick: end, boundary: source,
+            seconds: seconds, bars: bars, warnings: warnings)
     }
 }

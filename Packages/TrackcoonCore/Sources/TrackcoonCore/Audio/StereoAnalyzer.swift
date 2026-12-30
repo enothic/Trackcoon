@@ -7,6 +7,7 @@ public struct StereoReport: Sendable {
         case mono, silent, leftOnly, rightOnly, dualMono, ditheredMono, pannedMono
         case inverted, nearMono, delayed, stereo, uncertain
     }
+
     public let kind: Kind
     public let metadata: WAVMetadata
     public let leftPeak, rightPeak: Double
@@ -33,8 +34,14 @@ public struct StereoAnalyzer: Sendable {
         var power = 0.0, lagOne = 0.0, previous = 0.0, maxDifference = 0.0
         var window = 0.0, windowLag = 0.0, stationary = true
         try reader.scan { l, r in
-            if abs(l) > left { left = abs(l); li = index }
-            if abs(r) > right { right = abs(r); ri = index }
+            if abs(l) > left {
+                left = abs(l)
+                li = index
+            }
+            if abs(r) > right {
+                right = abs(r)
+                ri = index
+            }
             ll += l * l
             rr += r * r
             lr += l * r
@@ -64,10 +71,11 @@ public struct StereoAnalyzer: Sendable {
         let correlation = both ? min(1, max(-1, lr / sqrt(ll * rr))) : nil
         let difference = both ? 10 * log10(rr / ll) : nil
         func report(_ kind: StereoReport.Kind, _ residual: Double? = nil, delay: Int? = nil) -> StereoReport {
-            StereoReport(kind: kind, metadata: info, leftPeak: left, rightPeak: right,
-                         correlation: correlation, levelDifferenceDB: difference,
-                         residualPeak: residual,
-                         differenceRMS: info.channels == 2 ? rms : nil, delayFrames: delay)
+            StereoReport(
+                kind: kind, metadata: info, leftPeak: left, rightPeak: right,
+                correlation: correlation, levelDifferenceDB: difference,
+                residualPeak: residual,
+                differenceRMS: info.channels == 2 ? rms : nil, delayFrames: delay)
         }
         if left == 0 && right == 0 { return report(.silent) }
         if info.channels == 1 { return report(.mono) }
@@ -77,12 +85,14 @@ public struct StereoAnalyzer: Sendable {
 
         // Conservative heuristic for shaped 24-bit dither, not proof of export history.
         let remaining = index % 4096
-        let tailOK = window <= Double(remaining) * 9e-12 &&
-            (remaining < 128 || window <= Double(remaining) * 1e-14 || windowLag < -0.5 * window)
+        let tailOK =
+            window <= Double(remaining) * 9e-12
+            && (remaining < 128 || window <= Double(remaining) * 1e-14 || windowLag < -0.5 * window)
         if info.encoding == .pcm && info.bitDepth == 24 && index >= 16384 && stationary && tailOK,
-           (correlation ?? 0) > 0.999999, abs(difference ?? 1) < 0.0001,
-           rms > 1e-8 && rms < 1.6e-6 && maxDifference < 7e-6,
-           lagOne < -0.75 * power && lagOne > -0.99 * power {
+            (correlation ?? 0) > 0.999999, abs(difference ?? 1) < 0.0001,
+            rms > 1e-8 && rms < 1.6e-6 && maxDifference < 7e-6,
+            lagOne < -0.75 * power && lagOne > -0.99 * power
+        {
             return report(.ditheredMono)
         }
 
@@ -131,20 +141,23 @@ private struct ScanStamp: Equatable, Sendable {
     let modified, changed: timespec
     init?(_ url: URL) {
         var s = stat()
-        guard url.withUnsafeFileSystemRepresentation({ path in
-            guard let path else { return false }
-            return stat(path, &s) == 0
-        }) else { return nil }
+        guard
+            url.withUnsafeFileSystemRepresentation({ path in
+                guard let path else { return false }
+                return stat(path, &s) == 0
+            })
+        else { return nil }
         device = s.st_dev
         inode = s.st_ino
         size = s.st_size
         modified = s.st_mtimespec
         changed = s.st_ctimespec
     }
+
     static func == (a: Self, b: Self) -> Bool {
-        a.device == b.device && a.inode == b.inode && a.size == b.size &&
-        a.modified.tv_sec == b.modified.tv_sec && a.modified.tv_nsec == b.modified.tv_nsec &&
-        a.changed.tv_sec == b.changed.tv_sec && a.changed.tv_nsec == b.changed.tv_nsec
+        a.device == b.device && a.inode == b.inode && a.size == b.size && a.modified.tv_sec == b.modified.tv_sec
+            && a.modified.tv_nsec == b.modified.tv_nsec && a.changed.tv_sec == b.changed.tv_sec
+            && a.changed.tv_nsec == b.changed.tv_nsec
     }
 }
 
@@ -155,6 +168,7 @@ private actor ReportCache {
         guard let entry = entries[url], entry.0 == stamp else { return nil }
         return entry.1
     }
+
     func store(_ report: StereoReport, _ url: URL, _ stamp: ScanStamp) {
         if entries.count >= 2048, let first = entries.keys.first { entries.removeValue(forKey: first) }
         entries[url] = (stamp, report)
@@ -177,7 +191,9 @@ public extension StereoAnalyzer {
             }
             let report = try analyze(url)
             if let stamp {
-                guard ScanStamp(url) == stamp else { return Measurement(url: url, report: nil, error: "File changed during analysis. Retry.") }
+                guard ScanStamp(url) == stamp else {
+                    return Measurement(url: url, report: nil, error: "File changed during analysis. Retry.")
+                }
                 await ReportCache.shared.store(report, url, stamp)
             }
             return Measurement(url: url, report: report, error: nil)
@@ -206,7 +222,9 @@ public extension StereoAnalyzer {
                     ready.append(next)
                     delivered += 1
                 }
-                if !ready.isEmpty && (delivered == urls.count || ready.count >= 128 || last.duration(to: .now) >= .milliseconds(90)) {
+                if !ready.isEmpty
+                    && (delivered == urls.count || ready.count >= 128 || last.duration(to: .now) >= .milliseconds(90))
+                {
                     await receive(ready, delivered)
                     ready.removeAll(keepingCapacity: true)
                     last = .now

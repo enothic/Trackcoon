@@ -1,5 +1,6 @@
 import Foundation
 
+/// Combine generated boundaries and edited source markers on the session tick grid.
 public struct MarkerEngine: Sendable {
     public struct Settings: Codable, Equatable, Sendable {
         public var addStartMarker = true
@@ -67,11 +68,12 @@ public struct MarkerEngine: Sendable {
         func matches(_ suffix: String) -> Bool {
             value == suffix || names.contains { value == $0.lowercased() + " " + suffix }
         }
+        // Recognize the legacy abbreviation on import to avoid duplicate start markers.
         if tick == 0 && (matches("start") || matches("st")) { return true }
         return tick == song.analysis.endTick && matches("end")
     }
 
-    /// Session ticks include initial offset and gaps. Stable ordering preserves END before the next ST.
+    /// Session ticks include initial offset and gaps. Stable ordering preserves END before the next START.
     public func build(_ session: TimelineEngine.Session, settings: Settings = Settings()) throws -> [Marker] {
         var result: [Marker] = []
         var seen = Set<Key>()
@@ -102,9 +104,12 @@ public struct MarkerEngine: Sendable {
                 let song = position.song
                 for marker in song.analysis.markers where marker.tick <= song.analysis.endTick {
                     let replaced = marker.tick == 0 ? settings.addStartMarker : settings.addEndMarker
-                    if (settings.removeOriginalBoundaryMarkers || replaced) && isBoundary(marker.text, tick: marker.tick, song: song) {
+                    if (settings.removeOriginalBoundaryMarkers || replaced)
+                        && isBoundary(marker.text, tick: marker.tick, song: song)
+                    {
                         continue
                     }
+
                     // The timeline already checked arithmetic at the largest allowed source tick.
                     let tick = position.startTick + marker.tick * position.tickScale
                     append(tick, marker.text, i + 1, .original, .source(marker.tick, marker.text))

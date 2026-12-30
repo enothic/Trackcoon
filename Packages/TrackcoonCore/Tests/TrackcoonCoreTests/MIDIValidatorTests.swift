@@ -2,15 +2,19 @@ import XCTest
 @testable import TrackcoonCore
 
 final class MIDIValidatorTests: XCTestCase {
-    private func check(_ input: [(UInt64, MIDIEvent.Meta)], mode: MIDIAnalyzer.Mode = .automatic,
-                       timing: MIDITimeDivision = .ppq(ticksPerQuarterNote: 480)) -> MIDIValidationReport {
+    private func check(
+        _ input: [(UInt64, MIDIEvent.Meta)], mode: MIDIAnalyzer.Mode = .automatic,
+        timing: MIDITimeDivision = .ppq(ticksPerQuarterNote: 480)
+    ) -> MIDIValidationReport {
         let header = MIDIHeader(format: .singleTrack, trackCount: 1, timeDivision: timing)
         let track = MIDITrack(events: input.map { MIDIEvent(tick: $0.0, kind: .meta($0.1)) })
         return MIDIValidator().validate(MIDIFile(header: header, tracks: [track]), filename: "Test.mid", mode: mode)
     }
 
     func testParserIntegration() {
-        let bytes = Data([77,84,104,100,0,0,0,6,0,0,0,1,1,224,77,84,114,107,0,0,0,5,131,96,255,47,0])
+        let bytes = Data([
+            77, 84, 104, 100, 0, 0, 0, 6, 0, 0, 0, 1, 1, 224, 77, 84, 114, 107, 0, 0, 0, 5, 131, 96, 255, 47, 0,
+        ])
         let report = MIDIValidator().validate(bytes, filename: "Test.mid")
         XCTAssertTrue(report.canMerge)
         XCTAssertEqual(report.analysis?.seconds, 0.5)
@@ -19,16 +23,18 @@ final class MIDIValidatorTests: XCTestCase {
     }
 
     func testDamagedData() {
-        let report = MIDIValidator().validate(Data([0,0,0,0]), filename: "Test.mid")
+        let report = MIDIValidator().validate(Data([0, 0, 0, 0]), filename: "Test.mid")
         XCTAssertFalse(report.canMerge)
         XCTAssertEqual(report.diagnostics.first?.byteOffset, 0)
         XCTAssertEqual(report.diagnostics.first?.severity, .error)
     }
 
     func testInvalidMap() {
-        let r = check([(10, .tempo(microsecondsPerQuarterNote: 0)),
-                       (12, .timeSignature(numerator: 0, denominatorExponent: 2, clocksPerClick: 24, thirtySecondsPerQuarter: 8)),
-                       (480, .endOfTrack)])
+        let r = check([
+            (10, .tempo(microsecondsPerQuarterNote: 0)),
+            (12, .timeSignature(numerator: 0, denominatorExponent: 2, clocksPerClick: 24, thirtySecondsPerQuarter: 8)),
+            (480, .endOfTrack),
+        ])
         XCTAssertFalse(r.canMerge)
         XCTAssertEqual(r.diagnostics.first?.track, 1)
         XCTAssertEqual(r.diagnostics.first?.tick, 10)
@@ -44,8 +50,10 @@ final class MIDIValidatorTests: XCTestCase {
     }
 
     func testConflictingTempo() {
-        let r = check([(0, .tempo(microsecondsPerQuarterNote: 500000)),
-                       (0, .tempo(microsecondsPerQuarterNote: 1000000)), (480, .endOfTrack)])
+        let r = check([
+            (0, .tempo(microsecondsPerQuarterNote: 500000)),
+            (0, .tempo(microsecondsPerQuarterNote: 1000000)), (480, .endOfTrack),
+        ])
         XCTAssertTrue(r.canMerge)
         XCTAssertEqual(r.analysis?.initialBPM, 60)
         XCTAssertEqual(r.diagnostics.first?.code, .conflictingTempo)

@@ -29,8 +29,9 @@ public struct MIDIEvent: Sendable, Equatable {
         case trackName(Data)
         case marker(Data)
         case tempo(microsecondsPerQuarterNote: UInt32)
-        case timeSignature(numerator: UInt8, denominatorExponent: UInt8,
-                           clocksPerClick: UInt8, thirtySecondsPerQuarter: UInt8)
+        case timeSignature(
+            numerator: UInt8, denominatorExponent: UInt8,
+            clocksPerClick: UInt8, thirtySecondsPerQuarter: UInt8)
         case endOfTrack
         case other(type: UInt8, data: Data)
     }
