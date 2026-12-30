@@ -1,7 +1,7 @@
 import XCTest
-@testable import TempoMergeCore
+@testable import TrackcoonCore
 
-final class TempoMergeCoreTests: XCTestCase {
+final class TrackcoonCoreTests: XCTestCase {
     func testExample() throws {
         // XCTest Documentation
         // https://developer.apple.com/documentation/xctest
